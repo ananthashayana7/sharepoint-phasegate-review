@@ -1,0 +1,545 @@
+{
+  "name": "PhaseGate-AICheck",
+  "description": "AI-Supported Phase Gate Review — automatically checks document completeness in SharePoint when a PM submits a phase gate request, calls AI API for analysis, and posts an Adaptive Card to Teams for PM decision.",
+  "properties": {
+    "connectionReferences": {
+      "shared_sharepointonline": {
+        "runtimeSource": "invoker",
+        "connection": {
+          "connectionReferenceLogicalName": "shared_sharepointonline"
+        },
+        "api": {
+          "name": "shared_sharepointonline"
+        }
+      },
+      "shared_teams": {
+        "runtimeSource": "invoker",
+        "connection": {
+          "connectionReferenceLogicalName": "shared_teams"
+        },
+        "api": {
+          "name": "shared_teams"
+        }
+      }
+    },
+    "definition": {
+      "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+      "contentVersion": "1.0.0.0",
+      "parameters": {
+        "$connections": {
+          "defaultValue": {},
+          "type": "Object"
+        },
+        "SharePointSiteUrl": {
+          "defaultValue": "https://YOUR-TENANT.sharepoint.com/sites/PhaseGateReviews",
+          "type": "String",
+          "description": "Full URL of the Phase Gate Reviews SharePoint site"
+        },
+        "TeamsTeamId": {
+          "defaultValue": "YOUR-TEAMS-TEAM-ID",
+          "type": "String",
+          "description": "Microsoft Teams team ID for the Phase Gate Reviews team"
+        },
+        "TeamsChannelId": {
+          "defaultValue": "YOUR-TEAMS-CHANNEL-ID",
+          "type": "String",
+          "description": "Microsoft Teams channel ID for the Phase Gate Reviews channel"
+        },
+        "AIApiEndpoint": {
+          "defaultValue": "https://YOUR-RESOURCE.openai.azure.com/openai/deployments/gpt-4o/chat/completions?api-version=2024-02-01",
+          "type": "String",
+          "description": "Azure OpenAI endpoint URL. For Claude: https://api.anthropic.com/v1/messages"
+        }
+      },
+      "triggers": {
+        "When_a_phase_gate_is_submitted": {
+          "type": "ApiConnection",
+          "inputs": {
+            "host": {
+              "connection": {
+                "name": "@parameters('$connections')['shared_sharepointonline']['connectionId']"
+              }
+            },
+            "method": "get",
+            "path": "/datasets/@{encodeURIComponent(encodeURIComponent(parameters('SharePointSiteUrl')))}/tables/@{encodeURIComponent(encodeURIComponent('Phase Gate Submissions'))}/onnewitems"
+          },
+          "recurrence": {
+            "frequency": "Minute",
+            "interval": 1
+          },
+          "splitOn": "@triggerBody()?['value']",
+          "metadata": {
+            "description": "Triggers when a new item is added to the Phase Gate Submissions list in SharePoint"
+          }
+        }
+      },
+      "actions": {
+        "Update_status_to_Under_Review": {
+          "type": "ApiConnection",
+          "inputs": {
+            "host": {
+              "connection": {
+                "name": "@parameters('$connections')['shared_sharepointonline']['connectionId']"
+              }
+            },
+            "method": "patch",
+            "path": "/datasets/@{encodeURIComponent(encodeURIComponent(parameters('SharePointSiteUrl')))}/tables/@{encodeURIComponent(encodeURIComponent('Phase Gate Submissions'))}/items/@{encodeURIComponent(triggerBody()?['ID'])}",
+            "body": {
+              "ReviewStatus": "Under Review"
+            }
+          },
+          "runAfter": {},
+          "metadata": {
+            "description": "Mark submission as Under Review immediately so PM knows it is being processed"
+          }
+        },
+        "Get_project_documents_from_SharePoint": {
+          "type": "ApiConnection",
+          "inputs": {
+            "host": {
+              "connection": {
+                "name": "@parameters('$connections')['shared_sharepointonline']['connectionId']"
+              }
+            },
+            "method": "get",
+            "path": "/datasets/@{encodeURIComponent(encodeURIComponent(parameters('SharePointSiteUrl')))}/foldersV2/@{encodeURIComponent(encodeURIComponent(concat('Project Documents/0', if(equals(triggerBody()?['Phase'], 'P0'), '1_P0_Initiation', if(equals(triggerBody()?['Phase'], 'P1'), '2_P1_Offers', if(equals(triggerBody()?['Phase'], 'P2'), '3_P2_Planning', if(equals(triggerBody()?['Phase'], 'P3'), '4_P3_Execution', if(equals(triggerBody()?['Phase'], 'P4'), '5_P4_Monitoring', '6_P5_Closure'))))))))}",
+            "queries": {
+              "$top": 200
+            }
+          },
+          "runAfter": {
+            "Update_status_to_Under_Review": ["Succeeded"]
+          },
+          "metadata": {
+            "description": "Fetch all files from the phase-specific folder in Project Documents"
+          }
+        },
+        "Get_document_checklist_for_phase": {
+          "type": "ApiConnection",
+          "inputs": {
+            "host": {
+              "connection": {
+                "name": "@parameters('$connections')['shared_sharepointonline']['connectionId']"
+              }
+            },
+            "method": "get",
+            "path": "/datasets/@{encodeURIComponent(encodeURIComponent(parameters('SharePointSiteUrl')))}/tables/@{encodeURIComponent(encodeURIComponent('Document Checklist'))}/items",
+            "queries": {
+              "$filter": "ChecklistPhase eq '@{triggerBody()?['Phase']}'"
+            }
+          },
+          "runAfter": {
+            "Update_status_to_Under_Review": ["Succeeded"]
+          },
+          "metadata": {
+            "description": "Load the mandatory document checklist for the submitted phase from SharePoint"
+          }
+        },
+        "Build_file_list_string": {
+          "type": "InitializeVariable",
+          "inputs": {
+            "variables": [
+              {
+                "name": "FileListString",
+                "type": "string",
+                "value": ""
+              }
+            ]
+          },
+          "runAfter": {
+            "Get_project_documents_from_SharePoint": ["Succeeded"]
+          }
+        },
+        "Append_each_file_to_list": {
+          "type": "Foreach",
+          "foreach": "@body('Get_project_documents_from_SharePoint')?['value']",
+          "actions": {
+            "Append_file_name": {
+              "type": "AppendToStringVariable",
+              "inputs": {
+                "name": "FileListString",
+                "value": "@{items('Append_each_file_to_list')?['Name']} | last modified: @{formatDateTime(items('Append_each_file_to_list')?['LastModified'], 'yyyy-MM-dd')}\n"
+              }
+            }
+          },
+          "runAfter": {
+            "Build_file_list_string": ["Succeeded"]
+          }
+        },
+        "Build_checklist_string": {
+          "type": "InitializeVariable",
+          "inputs": {
+            "variables": [
+              {
+                "name": "ChecklistString",
+                "type": "string",
+                "value": ""
+              }
+            ]
+          },
+          "runAfter": {
+            "Get_document_checklist_for_phase": ["Succeeded"]
+          }
+        },
+        "Append_each_checklist_item": {
+          "type": "Foreach",
+          "foreach": "@body('Get_document_checklist_for_phase')?['value']",
+          "actions": {
+            "Append_checklist_row": {
+              "type": "AppendToStringVariable",
+              "inputs": {
+                "name": "ChecklistString",
+                "value": "@{items('Append_each_checklist_item')?['DocumentName']} | @{items('Append_each_checklist_item')?['TemplateReference']} | @{items('Append_each_checklist_item')?['Responsible']} | Is Mandatory: @{if(items('Append_each_checklist_item')?['IsMandatory'], 'Yes', 'No')} | @{items('Append_each_checklist_item')?['CompletenessRule']}\n"
+              }
+            }
+          },
+          "runAfter": {
+            "Build_checklist_string": ["Succeeded"]
+          }
+        },
+        "Compose_AI_user_prompt": {
+          "type": "Compose",
+          "inputs": "Project: @{triggerBody()?['ProjectName']}\nPhase: @{triggerBody()?['Phase']}\nSubmission ID: @{triggerBody()?['ID']}\nReview Date: @{utcNow('yyyy-MM-dd')}\n\n--- DOCUMENTS FOUND IN SHAREPOINT ---\n@{variables('FileListString')}\n--- MANDATORY DOCUMENT CHECKLIST FOR THIS PHASE ---\n@{variables('ChecklistString')}\n--- INSTRUCTIONS ---\nCompare the documents found in SharePoint against the mandatory checklist above.\nApply the status definitions and scoring rules from your system instructions.\nIf a file name differs only in spacing, capitalisation, or version suffix from a checklist entry, treat it as a match — flag as 'incomplete' rather than 'missing'.\nReturn ONLY the following JSON. No preamble, no markdown, no explanation.\n\n{\"score\":0-100,\"status\":\"RED|YELLOW|GREEN\",\"summary\":\"text\",\"documents\":[{\"name\":\"...\",\"template\":\"TMPL_...\",\"owner\":\"...\",\"status\":\"missing|incomplete|complete\",\"reason\":\"...\"}],\"recommendation\":\"Grant Release|Postpone|Escalate\",\"action_required\":[\"...\"]}",
+          "runAfter": {
+            "Append_each_file_to_list": ["Succeeded"],
+            "Append_each_checklist_item": ["Succeeded"]
+          }
+        },
+        "Call_AI_API": {
+          "type": "Http",
+          "inputs": {
+            "method": "POST",
+            "uri": "@parameters('AIApiEndpoint')",
+            "headers": {
+              "Content-Type": "application/json",
+              "api-key": "@parameters('AI_API_KEY')"
+            },
+            "body": {
+              "model": "gpt-4o",
+              "max_tokens": 1500,
+              "temperature": 0,
+              "messages": [
+                {
+                  "role": "system",
+                  "content": "You are a project management document reviewer. Your job is to check whether all mandatory documents are present and complete for a project phase gate. Be precise and structured. Always respond in valid JSON only — no preamble, no explanation, no markdown."
+                },
+                {
+                  "role": "user",
+                  "content": "@{outputs('Compose_AI_user_prompt')}"
+                }
+              ]
+            }
+          },
+          "runAfter": {
+            "Compose_AI_user_prompt": ["Succeeded"]
+          },
+          "metadata": {
+            "description": "Call Azure OpenAI GPT-4o to review document completeness. Requires Premium connector. API key stored as Environment Variable AI_API_KEY."
+          }
+        },
+        "Parse_AI_response": {
+          "type": "ParseJson",
+          "inputs": {
+            "content": "@{body('Call_AI_API')?['choices']?[0]?['message']?['content']}",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "score": { "type": "integer" },
+                "status": { "type": "string", "enum": ["RED", "YELLOW", "GREEN"] },
+                "summary": { "type": "string" },
+                "documents": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": { "type": "string" },
+                      "template": { "type": "string" },
+                      "owner": { "type": "string" },
+                      "status": { "type": "string", "enum": ["missing", "incomplete", "complete"] },
+                      "reason": { "type": "string" }
+                    }
+                  }
+                },
+                "recommendation": { "type": "string" },
+                "action_required": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                }
+              },
+              "required": ["score", "status", "summary", "documents", "recommendation", "action_required"]
+            }
+          },
+          "runAfter": {
+            "Call_AI_API": ["Succeeded"]
+          }
+        },
+        "Save_AI_report_to_SharePoint": {
+          "type": "ApiConnection",
+          "inputs": {
+            "host": {
+              "connection": {
+                "name": "@parameters('$connections')['shared_sharepointonline']['connectionId']"
+              }
+            },
+            "method": "post",
+            "path": "/datasets/@{encodeURIComponent(encodeURIComponent(parameters('SharePointSiteUrl')))}/files",
+            "body": "@body('Call_AI_API')?['choices']?[0]?['message']?['content']",
+            "queries": {
+              "folderPath": "/Project Documents/AI_Reports",
+              "name": "@{triggerBody()?['ProjectName']}-@{triggerBody()?['Phase']}-AIReport-@{formatDateTime(utcNow(), 'yyyyMMdd-HHmm')}.json",
+              "queryParametersSingleEncoded": true
+            }
+          },
+          "runAfter": {
+            "Parse_AI_response": ["Succeeded"]
+          },
+          "metadata": {
+            "description": "Save the full AI response as a JSON file in SharePoint for audit trail"
+          }
+        },
+        "Update_submission_with_AI_score": {
+          "type": "ApiConnection",
+          "inputs": {
+            "host": {
+              "connection": {
+                "name": "@parameters('$connections')['shared_sharepointonline']['connectionId']"
+              }
+            },
+            "method": "patch",
+            "path": "/datasets/@{encodeURIComponent(encodeURIComponent(parameters('SharePointSiteUrl')))}/tables/@{encodeURIComponent(encodeURIComponent('Phase Gate Submissions'))}/items/@{encodeURIComponent(triggerBody()?['ID'])}",
+            "body": {
+              "AIScore": "@body('Parse_AI_response')?['score']",
+              "AIReportLink": {
+                "Url": "@{body('Save_AI_report_to_SharePoint')?['Path']}",
+                "Description": "AI Review Report"
+              }
+            }
+          },
+          "runAfter": {
+            "Save_AI_report_to_SharePoint": ["Succeeded"]
+          }
+        },
+        "Post_Adaptive_Card_and_wait_for_PM_decision": {
+          "type": "ApiConnection",
+          "inputs": {
+            "host": {
+              "connection": {
+                "name": "@parameters('$connections')['shared_teams']['connectionId']"
+              }
+            },
+            "method": "post",
+            "path": "/v1.0/teams/@{encodeURIComponent(parameters('TeamsTeamId'))}/channels/@{encodeURIComponent(parameters('TeamsChannelId'))}/messages/adaptiveCard/waitForResponse",
+            "body": {
+              "messageBody": "@{replace(replace(replace(replace(replace(replace(replace(string(body('Get_Adaptive_Card_Template')), '${projectName}', triggerBody()?['ProjectName']), '${phase}', triggerBody()?['Phase']), '${submittedDate}', formatDateTime(triggerBody()?['SubmittedDate'], 'dd MMM yyyy')), '${aiScore}', string(body('Parse_AI_response')?['score'])), '${aiStatus}', body('Parse_AI_response')?['status']), '${aiSummary}', body('Parse_AI_response')?['summary']), '${aiRecommendation}', body('Parse_AI_response')?['recommendation'])}",
+              "updateMessage": "Thank you — your decision has been recorded.",
+              "recipient": {
+                "to": "@triggerBody()?['SubmittedBy/Email']"
+              }
+            }
+          },
+          "runAfter": {
+            "Update_submission_with_AI_score": ["Succeeded"]
+          },
+          "timeout": "P30D",
+          "metadata": {
+            "description": "Post the AI review card to Teams and wait up to 30 days for PM to submit their Go/No-Go decision"
+          }
+        },
+        "Switch_on_PM_decision": {
+          "type": "Switch",
+          "expression": "@body('Post_Adaptive_Card_and_wait_for_PM_decision')?['decision']",
+          "cases": {
+            "Approve": {
+              "case": "approve",
+              "actions": {
+                "Update_status_Approved": {
+                  "type": "ApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connection": {
+                        "name": "@parameters('$connections')['shared_sharepointonline']['connectionId']"
+                      }
+                    },
+                    "method": "patch",
+                    "path": "/datasets/@{encodeURIComponent(encodeURIComponent(parameters('SharePointSiteUrl')))}/tables/@{encodeURIComponent(encodeURIComponent('Phase Gate Submissions'))}/items/@{encodeURIComponent(triggerBody()?['ID'])}",
+                    "body": {
+                      "ReviewStatus": "Approved"
+                    }
+                  }
+                },
+                "Notify_team_of_approval": {
+                  "type": "ApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connection": {
+                        "name": "@parameters('$connections')['shared_teams']['connectionId']"
+                      }
+                    },
+                    "method": "post",
+                    "path": "/v1.0/teams/@{encodeURIComponent(parameters('TeamsTeamId'))}/channels/@{encodeURIComponent(parameters('TeamsChannelId'))}/messages",
+                    "body": {
+                      "body": {
+                        "contentType": "html",
+                        "content": "✅ <strong>@{triggerBody()?['ProjectName']}</strong> has passed the <strong>@{triggerBody()?['Phase']}</strong> gate. AI Score: @{body('Parse_AI_response')?['score']}%. PM Decision: Approved. Next phase can begin."
+                      }
+                    }
+                  },
+                  "runAfter": {
+                    "Update_status_Approved": ["Succeeded"]
+                  }
+                }
+              }
+            },
+            "Request_Changes": {
+              "case": "request_changes",
+              "actions": {
+                "Update_status_Rejected": {
+                  "type": "ApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connection": {
+                        "name": "@parameters('$connections')['shared_sharepointonline']['connectionId']"
+                      }
+                    },
+                    "method": "patch",
+                    "path": "/datasets/@{encodeURIComponent(encodeURIComponent(parameters('SharePointSiteUrl')))}/tables/@{encodeURIComponent(encodeURIComponent('Phase Gate Submissions'))}/items/@{encodeURIComponent(triggerBody()?['ID'])}",
+                    "body": {
+                      "ReviewStatus": "Rejected"
+                    }
+                  }
+                },
+                "Notify_PM_of_required_changes": {
+                  "type": "ApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connection": {
+                        "name": "@parameters('$connections')['shared_teams']['connectionId']"
+                      }
+                    },
+                    "method": "post",
+                    "path": "/v1.0/teams/@{encodeURIComponent(parameters('TeamsTeamId'))}/channels/@{encodeURIComponent(parameters('TeamsChannelId'))}/messages",
+                    "body": {
+                      "body": {
+                        "contentType": "html",
+                        "content": "🔄 <strong>@{triggerBody()?['ProjectName']}</strong> — <strong>@{triggerBody()?['Phase']}</strong> gate: Changes Requested. AI Score: @{body('Parse_AI_response')?['score']}%. Please address the missing documents and resubmit. PM Comment: @{body('Post_Adaptive_Card_and_wait_for_PM_decision')?['pmComment']}"
+                      }
+                    }
+                  },
+                  "runAfter": {
+                    "Update_status_Rejected": ["Succeeded"]
+                  }
+                }
+              }
+            },
+            "Escalate": {
+              "case": "escalate",
+              "actions": {
+                "Update_status_Escalated": {
+                  "type": "ApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connection": {
+                        "name": "@parameters('$connections')['shared_sharepointonline']['connectionId']"
+                      }
+                    },
+                    "method": "patch",
+                    "path": "/datasets/@{encodeURIComponent(encodeURIComponent(parameters('SharePointSiteUrl')))}/tables/@{encodeURIComponent(encodeURIComponent('Phase Gate Submissions'))}/items/@{encodeURIComponent(triggerBody()?['ID'])}",
+                    "body": {
+                      "ReviewStatus": "Pending"
+                    }
+                  }
+                },
+                "Send_escalation_email_to_sponsor": {
+                  "type": "ApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connection": {
+                        "name": "@parameters('$connections')['shared_teams']['connectionId']"
+                      }
+                    },
+                    "method": "post",
+                    "path": "/v1.0/teams/@{encodeURIComponent(parameters('TeamsTeamId'))}/channels/@{encodeURIComponent(parameters('TeamsChannelId'))}/messages",
+                    "body": {
+                      "body": {
+                        "contentType": "html",
+                        "content": "⬆️ <strong>@{triggerBody()?['ProjectName']}</strong> — <strong>@{triggerBody()?['Phase']}</strong> gate has been escalated to Project Sponsor. AI Score: @{body('Parse_AI_response')?['score']}%. PM Comment: @{body('Post_Adaptive_Card_and_wait_for_PM_decision')?['pmComment']}. Please review and advise."
+                      }
+                    }
+                  },
+                  "runAfter": {
+                    "Update_status_Escalated": ["Succeeded"]
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "actions": {}
+          },
+          "runAfter": {
+            "Post_Adaptive_Card_and_wait_for_PM_decision": ["Succeeded"]
+          }
+        },
+        "Send_confirmation_to_PM": {
+          "type": "ApiConnection",
+          "inputs": {
+            "host": {
+              "connection": {
+                "name": "@parameters('$connections')['shared_teams']['connectionId']"
+              }
+            },
+            "method": "post",
+            "path": "/v1.0/chats/createAndSendMessage",
+            "body": {
+              "recipient": "@triggerBody()?['SubmittedBy/Email']",
+              "messageBody": "Phase gate review complete. Project: @{triggerBody()?['ProjectName']}. Phase: @{triggerBody()?['Phase']}. Decision: @{body('Post_Adaptive_Card_and_wait_for_PM_decision')?['decision']}. AI Score: @{body('Parse_AI_response')?['score']}%. Full report saved to SharePoint."
+            }
+          },
+          "runAfter": {
+            "Switch_on_PM_decision": ["Succeeded"]
+          }
+        },
+        "Handle_flow_error": {
+          "type": "ApiConnection",
+          "inputs": {
+            "host": {
+              "connection": {
+                "name": "@parameters('$connections')['shared_teams']['connectionId']"
+              }
+            },
+            "method": "post",
+            "path": "/v1.0/chats/createAndSendMessage",
+            "body": {
+              "recipient": "@triggerBody()?['SubmittedBy/Email']",
+              "messageBody": "⚠️ Phase Gate Review flow encountered an error for @{triggerBody()?['ProjectName']} - @{triggerBody()?['Phase']}. Submission ID: @{triggerBody()?['ID']}. Please contact your IT administrator and quote this submission ID."
+            }
+          },
+          "runAfter": {
+            "Call_AI_API": ["Failed", "TimedOut"],
+            "Parse_AI_response": ["Failed"],
+            "Save_AI_report_to_SharePoint": ["Failed"]
+          }
+        }
+      },
+      "outputs": {}
+    }
+  },
+  "_setup_instructions": {
+    "step_1_import": "In Power Automate, go to My Flows → Import → Import Package (Legacy) and upload this JSON, OR go to Solutions → Import Solution if packaged as a solution.",
+    "step_2_configure_parameters": {
+      "SharePointSiteUrl": "Replace with your full SharePoint site URL",
+      "TeamsTeamId": "Replace with the Teams team ID (found in Teams URL or via Graph Explorer)",
+      "TeamsChannelId": "Replace with the Teams channel ID",
+      "AIApiEndpoint": "Replace with your Azure OpenAI or Claude API endpoint"
+    },
+    "step_3_api_key": {
+      "instruction": "Store the AI API key as a Power Automate Environment Variable of type Secret",
+      "path": "Solutions → Default Solution → Environment Variables → + New",
+      "display_name": "AI_API_KEY",
+      "type": "Secret",
+      "reference_in_flow": "Reference it in the HTTP action headers using the dynamic content picker → Environment Variables → AI_API_KEY"
+    },
+    "step_4_connections": "Authenticate all connections (SharePoint and Teams) using your work account",
+    "step_5_test": "Add a test item to Phase Gate Submissions list in SharePoint and monitor the flow run history"
+  }
+}
