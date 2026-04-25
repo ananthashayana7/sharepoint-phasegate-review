@@ -1,86 +1,175 @@
+#Requires -Modules PnP.PowerShell
 <#
 .SYNOPSIS
-    Provisions the Phase Gate Reviews SharePoint site, lists, and document library
-    required for the AI-Supported Phase Gate Review system.
+    Provisions the SharePoint assets required for the AI-Supported Phase Gate Review solution.
 
 .DESCRIPTION
-    This script uses PnP PowerShell to:
-    - Create (or connect to) the Phase Gate Reviews Team Site
-    - Create the Project Documents library with phase folders
-    - Create the Phase Gate Submissions list with all required columns
-    - Create the Document Checklist list with all required columns
+    Creates or connects to the target SharePoint site, provisions the document library and lists,
+    creates the standard phase folders plus AI_Reports, and seeds the Document Checklist list from
+    the repository CSV when the list is empty.
 
 .PARAMETER SiteUrl
-    The full URL of the SharePoint site to provision.
-    If the site does not exist, it will be created as a Team Site.
+    Target site URL, for example:
+    https://contoso.sharepoint.com/sites/PhaseGateReviews
 
 .PARAMETER AdminUrl
-    The SharePoint Admin Center URL (e.g. https://contoso-admin.sharepoint.com).
+    SharePoint admin center URL, for example:
+    https://contoso-admin.sharepoint.com
 
-.EXAMPLE
-    .\Provision-PhaseGateSite.ps1 -SiteUrl "https://contoso.sharepoint.com/sites/PhaseGateReviews" `
-                                  -AdminUrl "https://contoso-admin.sharepoint.com"
-
-.NOTES
-    Prerequisites:
-    - PnP PowerShell module: Install-Module PnP.PowerShell
-    - SharePoint Admin permissions
-    - Run: Connect-PnPOnline before calling this script, or provide credentials interactively.
+.PARAMETER ChecklistCsvPath
+    Optional path to the checklist CSV. Defaults to the repository copy.
 #>
 
-param (
+[CmdletBinding()]
+param(
     [Parameter(Mandatory = $true)]
+    [ValidatePattern("^https://[^/]+\.sharepoint\.com/sites/[^/]+/?$")]
     [string]$SiteUrl,
 
     [Parameter(Mandatory = $true)]
-    [string]$AdminUrl
+    [ValidatePattern("^https://[^/]+-admin\.sharepoint\.com/?$")]
+    [string]$AdminUrl,
+
+    [string]$ChecklistCsvPath = (Join-Path (Split-Path -Parent $PSScriptRoot) "checklist\document-checklist-all-phases.csv")
 )
 
-# ---------------------------------------------------------------------------
-# Helper: Write timestamped log messages
-# ---------------------------------------------------------------------------
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
 function Write-Log {
-    param([string]$Message, [string]$Level = "INFO")
-    $ts = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-    Write-Host "[$ts] [$Level] $Message"
+    param(
+        [string]$Message,
+        [string]$Level = "INFO"
+    )
+
+    $timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+    Write-Host "[$timestamp] [$Level] $Message"
 }
 
-# ---------------------------------------------------------------------------
-# 1. Connect to SharePoint Admin and ensure site exists
-# ---------------------------------------------------------------------------
-Write-Log "Connecting to SharePoint Admin: $AdminUrl"
+function Ensure-Folder {
+    param(
+        [string]$LibraryTitle,
+        [string]$FolderName
+    )
+
+    $existingFolder = Get-PnPFolder -Url "$LibraryTitle/$FolderName" -ErrorAction SilentlyContinue
+    if ($null -eq $existingFolder) {
+        Add-PnPFolder -Name $FolderName -Folder $LibraryTitle | Out-Null
+        Write-Log "  Created folder: $FolderName"
+    } else {
+        Write-Log "  Folder already exists: $FolderName"
+    }
+}
+
+function Ensure-Field {
+    param(
+        [string]$ListTitle,
+        [string]$DisplayName,
+        [string]$InternalName,
+        [ValidateSet("Text", "Choice", "User", "DateTime", "Number", "URL", "Boolean", "Note")]
+        [string]$Type,
+        [string[]]$Choices = @()
+    )
+
+    $existingField = Get-PnPField -List $ListTitle -Identity $InternalName -ErrorAction SilentlyContinue
+    if ($null -ne $existingField) {
+        Write-Log "  Field already exists: $DisplayName"
+        return
+    }
+
+    switch ($Type) {
+        "Choice" {
+            Add-PnPField -List $ListTitle -DisplayName $DisplayName -InternalName $InternalName -Type Choice -AddToDefaultView -Choices $Choices | Out-Null
+        }
+        "User" {
+            Add-PnPField -List $ListTitle -DisplayName $DisplayName -InternalName $InternalName -Type User -AddToDefaultView | Out-Null
+        }
+        "DateTime" {
+            Add-PnPField -List $ListTitle -DisplayName $DisplayName -InternalName $InternalName -Type DateTime -AddToDefaultView | Out-Null
+        }
+        "Number" {
+            Add-PnPField -List $ListTitle -DisplayName $DisplayName -InternalName $InternalName -Type Number -AddToDefaultView | Out-Null
+        }
+        "URL" {
+            Add-PnPField -List $ListTitle -DisplayName $DisplayName -InternalName $InternalName -Type URL -AddToDefaultView | Out-Null
+        }
+        "Boolean" {
+            Add-PnPField -List $ListTitle -DisplayName $DisplayName -InternalName $InternalName -Type Boolean -AddToDefaultView | Out-Null
+        }
+        "Note" {
+            Add-PnPField -List $ListTitle -DisplayName $DisplayName -InternalName $InternalName -Type Note -AddToDefaultView | Out-Null
+        }
+        default {
+            Add-PnPField -List $ListTitle -DisplayName $DisplayName -InternalName $InternalName -Type Text -AddToDefaultView | Out-Null
+        }
+    }
+
+    Write-Log "  Added field: $DisplayName"
+}
+
+function Import-ChecklistSeed {
+    param(
+        [string]$ListTitle,
+        [string]$CsvPath
+    )
+
+    if (-not (Test-Path -LiteralPath $CsvPath)) {
+        Write-Log "Checklist CSV not found at $CsvPath. Skipping seed." "WARN"
+        return
+    }
+
+    $existingItems = Get-PnPListItem -List $ListTitle -PageSize 1 -Fields "ID"
+    if ($null -ne $existingItems -and $existingItems.Count -gt 0) {
+        Write-Log "Checklist list already contains data. Skipping seed."
+        return
+    }
+
+    $rows = Import-Csv -LiteralPath $CsvPath
+    foreach ($row in $rows) {
+        $values = @{
+            Title                = $row."Document Name"
+            ChecklistPhase       = $row.Phase
+            TemplateReference    = $row."Template Reference"
+            Responsible          = $row.Responsible
+            IsMandatory          = ($row."Is Mandatory" -match "^(?i:yes|true|1)$")
+            FilenamePattern      = $row."Filename Pattern"
+            CompletenessCriteria = $row."Completeness Criteria"
+        }
+
+        Add-PnPListItem -List $ListTitle -Values $values | Out-Null
+    }
+
+    Write-Log "Seeded $($rows.Count) checklist rows from $CsvPath"
+}
+
+$siteAlias = ($SiteUrl.TrimEnd("/") -split "/")[-1]
+
+Write-Log "Connecting to SharePoint admin center: $AdminUrl"
 Connect-PnPOnline -Url $AdminUrl -Interactive
 
 $existingSite = Get-PnPTenantSite -Url $SiteUrl -ErrorAction SilentlyContinue
 if ($null -eq $existingSite) {
-    Write-Log "Site not found. Creating Team Site at $SiteUrl ..."
-    New-PnPSite -Type TeamSite `
-                -Title "Phase Gate Reviews" `
-                -Alias "PhaseGateReviews" `
-                -Description "AI-Supported Phase Gate Review — document completeness checking" `
-                -IsPublic $false
+    Write-Log "Site not found. Creating team site at $SiteUrl"
+    New-PnPSite -Type TeamSite -Title "Phase Gate Reviews" -Alias $siteAlias -Description "AI-Supported Phase Gate Review" -IsPublic $false -Wait | Out-Null
     Write-Log "Site created."
 } else {
-    Write-Log "Site already exists at $SiteUrl. Connecting ..."
+    Write-Log "Site already exists at $SiteUrl"
 }
 
+Write-Log "Connecting to target site: $SiteUrl"
 Connect-PnPOnline -Url $SiteUrl -Interactive
-Write-Log "Connected to $SiteUrl"
 
-# ---------------------------------------------------------------------------
-# 2. Create the Project Documents library with phase sub-folders
-# ---------------------------------------------------------------------------
-Write-Log "Provisioning 'Project Documents' library ..."
-
-$library = Get-PnPList -Identity "Project Documents" -ErrorAction SilentlyContinue
-if ($null -eq $library) {
-    New-PnPList -Title "Project Documents" -Template DocumentLibrary -OnQuickLaunch
-    Write-Log "Library 'Project Documents' created."
+Write-Log "Ensuring 'Project Documents' library exists"
+$documentsLibrary = Get-PnPList -Identity "Project Documents" -ErrorAction SilentlyContinue
+if ($null -eq $documentsLibrary) {
+    New-PnPList -Title "Project Documents" -Template DocumentLibrary -OnQuickLaunch | Out-Null
+    Write-Log "Library created: Project Documents"
 } else {
-    Write-Log "Library 'Project Documents' already exists. Skipping creation."
+    Write-Log "Library already exists: Project Documents"
 }
 
 $phaseFolders = @(
+    "AI_Reports",
     "01_P0_Initiation",
     "02_P1_Offers",
     "03_P2_Planning",
@@ -90,152 +179,53 @@ $phaseFolders = @(
 )
 
 foreach ($folder in $phaseFolders) {
-    $existing = Get-PnPFolder -Url "Project Documents/$folder" -ErrorAction SilentlyContinue
-    if ($null -eq $existing) {
-        Add-PnPFolder -Name $folder -Folder "Project Documents"
-        Write-Log "  Created folder: $folder"
-    } else {
-        Write-Log "  Folder already exists: $folder"
-    }
+    Ensure-Folder -LibraryTitle "Project Documents" -FolderName $folder
 }
 
-# ---------------------------------------------------------------------------
-# 3. Create the Phase Gate Submissions list
-# ---------------------------------------------------------------------------
-Write-Log "Provisioning 'Phase Gate Submissions' list ..."
-
+Write-Log "Ensuring 'Phase Gate Submissions' list exists"
 $submissionsList = Get-PnPList -Identity "Phase Gate Submissions" -ErrorAction SilentlyContinue
 if ($null -eq $submissionsList) {
-    New-PnPList -Title "Phase Gate Submissions" -Template GenericList -OnQuickLaunch
-    Write-Log "List 'Phase Gate Submissions' created."
+    New-PnPList -Title "Phase Gate Submissions" -Template GenericList -OnQuickLaunch | Out-Null
+    Write-Log "List created: Phase Gate Submissions"
 } else {
-    Write-Log "List 'Phase Gate Submissions' already exists. Skipping creation."
+    Write-Log "List already exists: Phase Gate Submissions"
 }
 
-# Add columns to Phase Gate Submissions
-$submissionsColumns = @(
-    @{ InternalName = "ProjectName";   DisplayName = "Project Name";     Type = "Text" },
-    @{ InternalName = "Phase";         DisplayName = "Phase";            Type = "Choice"; Choices = @("P0","P1","P2","P3","P4","P5") },
-    @{ InternalName = "SubmittedBy";   DisplayName = "Submitted By";     Type = "User" },
-    @{ InternalName = "SubmittedDate"; DisplayName = "Date";             Type = "DateTime" },
-    @{ InternalName = "ReviewStatus";  DisplayName = "Status";           Type = "Choice"; Choices = @("Pending","Under Review","Approved","Rejected") },
-    @{ InternalName = "AIScore";       DisplayName = "AI Score";         Type = "Number" },
-    @{ InternalName = "AIReportLink";  DisplayName = "AI Report Link";   Type = "URL" }
-)
+Set-PnPField -List "Phase Gate Submissions" -Identity "Title" -Values @{ Title = "Project Name" } | Out-Null
 
-foreach ($col in $submissionsColumns) {
-    $existing = Get-PnPField -List "Phase Gate Submissions" -Identity $col.InternalName -ErrorAction SilentlyContinue
-    if ($null -eq $existing) {
-        if ($col.Type -eq "Choice") {
-            Add-PnPField -List "Phase Gate Submissions" `
-                         -DisplayName $col.DisplayName `
-                         -InternalName $col.InternalName `
-                         -Type Choice `
-                         -Choices $col.Choices
-        } elseif ($col.Type -eq "User") {
-            Add-PnPField -List "Phase Gate Submissions" `
-                         -DisplayName $col.DisplayName `
-                         -InternalName $col.InternalName `
-                         -Type User
-        } elseif ($col.Type -eq "DateTime") {
-            Add-PnPField -List "Phase Gate Submissions" `
-                         -DisplayName $col.DisplayName `
-                         -InternalName $col.InternalName `
-                         -Type DateTime
-        } elseif ($col.Type -eq "Number") {
-            Add-PnPField -List "Phase Gate Submissions" `
-                         -DisplayName $col.DisplayName `
-                         -InternalName $col.InternalName `
-                         -Type Number
-        } elseif ($col.Type -eq "URL") {
-            Add-PnPField -List "Phase Gate Submissions" `
-                         -DisplayName $col.DisplayName `
-                         -InternalName $col.InternalName `
-                         -Type URL
-        } else {
-            Add-PnPField -List "Phase Gate Submissions" `
-                         -DisplayName $col.DisplayName `
-                         -InternalName $col.InternalName `
-                         -Type Text
-        }
-        Write-Log "  Added column: $($col.DisplayName)"
-    } else {
-        Write-Log "  Column already exists: $($col.DisplayName)"
-    }
-}
+Ensure-Field -ListTitle "Phase Gate Submissions" -DisplayName "Phase" -InternalName "Phase" -Type "Choice" -Choices @("P0", "P1", "P2", "P3", "P4", "P5")
+Ensure-Field -ListTitle "Phase Gate Submissions" -DisplayName "Submitted By" -InternalName "SubmittedBy" -Type "User"
+Ensure-Field -ListTitle "Phase Gate Submissions" -DisplayName "Submitted Date" -InternalName "SubmittedDate" -Type "DateTime"
+Ensure-Field -ListTitle "Phase Gate Submissions" -DisplayName "Status" -InternalName "ReviewStatus" -Type "Choice" -Choices @("Pending", "Under Review", "Approved", "Rejected", "Escalated")
+Ensure-Field -ListTitle "Phase Gate Submissions" -DisplayName "AI Score" -InternalName "AIScore" -Type "Number"
+Ensure-Field -ListTitle "Phase Gate Submissions" -DisplayName "AI Recommendation" -InternalName "AIRecommendation" -Type "Text"
+Ensure-Field -ListTitle "Phase Gate Submissions" -DisplayName "AI Report Link" -InternalName "AIReportLink" -Type "URL"
+Ensure-Field -ListTitle "Phase Gate Submissions" -DisplayName "Decision Date" -InternalName "DecisionDate" -Type "DateTime"
+Ensure-Field -ListTitle "Phase Gate Submissions" -DisplayName "Decision Comment" -InternalName "DecisionComment" -Type "Note"
 
-# ---------------------------------------------------------------------------
-# 4. Create the Document Checklist list
-# ---------------------------------------------------------------------------
-Write-Log "Provisioning 'Document Checklist' list ..."
-
+Write-Log "Ensuring 'Document Checklist' list exists"
 $checklistList = Get-PnPList -Identity "Document Checklist" -ErrorAction SilentlyContinue
 if ($null -eq $checklistList) {
-    New-PnPList -Title "Document Checklist" -Template GenericList -OnQuickLaunch
-    Write-Log "List 'Document Checklist' created."
+    New-PnPList -Title "Document Checklist" -Template GenericList -OnQuickLaunch | Out-Null
+    Write-Log "List created: Document Checklist"
 } else {
-    Write-Log "List 'Document Checklist' already exists. Skipping creation."
+    Write-Log "List already exists: Document Checklist"
 }
 
-$checklistColumns = @(
-    @{ InternalName = "ChecklistPhase";      DisplayName = "Phase";               Type = "Choice"; Choices = @("P0","P1","P2","P3","P4","P5") },
-    @{ InternalName = "DocumentName";        DisplayName = "Document Name";       Type = "Text" },
-    @{ InternalName = "TemplateReference";   DisplayName = "Template Reference";  Type = "Text" },
-    @{ InternalName = "Responsible";         DisplayName = "Responsible";         Type = "Choice"; Choices = @("KAM","Lead Engineer","Project Manager","Finance") },
-    @{ InternalName = "IsMandatory";         DisplayName = "Is Mandatory";        Type = "Boolean" },
-    @{ InternalName = "CompletenessRule";    DisplayName = "Completeness Rule";   Type = "Note" }
-)
+Set-PnPField -List "Document Checklist" -Identity "Title" -Values @{ Title = "Document Name" } | Out-Null
 
-foreach ($col in $checklistColumns) {
-    $existing = Get-PnPField -List "Document Checklist" -Identity $col.InternalName -ErrorAction SilentlyContinue
-    if ($null -eq $existing) {
-        if ($col.Type -eq "Choice") {
-            Add-PnPField -List "Document Checklist" `
-                         -DisplayName $col.DisplayName `
-                         -InternalName $col.InternalName `
-                         -Type Choice `
-                         -Choices $col.Choices
-        } elseif ($col.Type -eq "Boolean") {
-            Add-PnPField -List "Document Checklist" `
-                         -DisplayName $col.DisplayName `
-                         -InternalName $col.InternalName `
-                         -Type Boolean
-        } elseif ($col.Type -eq "Note") {
-            Add-PnPField -List "Document Checklist" `
-                         -DisplayName $col.DisplayName `
-                         -InternalName $col.InternalName `
-                         -Type Note
-        } else {
-            Add-PnPField -List "Document Checklist" `
-                         -DisplayName $col.DisplayName `
-                         -InternalName $col.InternalName `
-                         -Type Text
-        }
-        Write-Log "  Added column: $($col.DisplayName)"
-    } else {
-        Write-Log "  Column already exists: $($col.DisplayName)"
-    }
-}
+Ensure-Field -ListTitle "Document Checklist" -DisplayName "Checklist Phase" -InternalName "ChecklistPhase" -Type "Choice" -Choices @("P0", "P1", "P2", "P3", "P4", "P5")
+Ensure-Field -ListTitle "Document Checklist" -DisplayName "Template Reference" -InternalName "TemplateReference" -Type "Text"
+Ensure-Field -ListTitle "Document Checklist" -DisplayName "Responsible" -InternalName "Responsible" -Type "Choice" -Choices @("KAM", "Lead Engineer", "Project Manager", "Finance", "Legal")
+Ensure-Field -ListTitle "Document Checklist" -DisplayName "Is Mandatory" -InternalName "IsMandatory" -Type "Boolean"
+Ensure-Field -ListTitle "Document Checklist" -DisplayName "Filename Pattern" -InternalName "FilenamePattern" -Type "Text"
+Ensure-Field -ListTitle "Document Checklist" -DisplayName "Completeness Criteria" -InternalName "CompletenessCriteria" -Type "Note"
 
-# ---------------------------------------------------------------------------
-# 5. Apply site permissions (optional — adjust to your org's policy)
-# ---------------------------------------------------------------------------
-Write-Log "Setting site permissions ..."
-Write-Log "  NOTE: Review and adjust permissions manually to match your organisation's policy."
-Write-Log "  Recommended: PM Lead = Owner; Project Managers = Member; Power Automate service account = Member."
+Import-ChecklistSeed -ListTitle "Document Checklist" -CsvPath $ChecklistCsvPath
 
-# ---------------------------------------------------------------------------
-# Done
-# ---------------------------------------------------------------------------
-Write-Log "==========================================================="
-Write-Log " Provisioning complete!"
-Write-Log " Site URL      : $SiteUrl"
-Write-Log " Library       : Project Documents (6 phase folders)"
-Write-Log " List 1        : Phase Gate Submissions"
-Write-Log " List 2        : Document Checklist"
-Write-Log "==========================================================="
-Write-Log " NEXT STEPS:"
-Write-Log "  1. Fill in Document Checklist with mandatory docs per phase"
-Write-Log "  2. Set up Teams channel and pin SharePoint as a tab"
-Write-Log "  3. Import Power Automate flow from /power-automate/PhaseGate-AICheck-Flow.json"
-Write-Log "==========================================================="
+Write-Log "Provisioning complete"
+Write-Log "Next steps:"
+Write-Log "  1. Review the seeded checklist rows with PMO."
+Write-Log "  2. Import power-automate/PhaseGate-AICheck-Flow.json."
+Write-Log "  3. Configure the AI endpoint, Teams IDs, SponsorEmail, and AI_API_KEY."
+Write-Log "  4. Run the manual validation steps from docs/implementation-guide.md."

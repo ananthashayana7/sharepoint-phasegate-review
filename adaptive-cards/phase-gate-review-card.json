@@ -2,6 +2,9 @@
   "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
   "type": "AdaptiveCard",
   "version": "1.4",
+  "msteams": {
+    "width": "Full"
+  },
   "body": [
     {
       "type": "Container",
@@ -17,60 +20,30 @@
               "items": [
                 {
                   "type": "TextBlock",
-                  "text": "Phase Gate Review",
-                  "weight": "Bolder",
-                  "size": "Large",
-                  "color": "Light"
-                },
-                {
-                  "type": "TextBlock",
-                  "text": "AI Document Completeness Check",
+                  "text": "PHASE GATE REVIEW",
                   "size": "Small",
-                  "color": "Light",
-                  "spacing": "None"
-                }
-              ]
-            },
-            {
-              "type": "Column",
-              "width": "auto",
-              "items": [
-                {
-                  "type": "Image",
-                  "url": "https://adaptivecards.io/content/pending.png",
-                  "width": "40px",
-                  "altText": "Review pending"
-                }
-              ],
-              "verticalContentAlignment": "Center"
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "type": "Container",
-      "spacing": "Medium",
-      "items": [
-        {
-          "type": "ColumnSet",
-          "columns": [
-            {
-              "type": "Column",
-              "width": "stretch",
-              "items": [
-                {
-                  "type": "TextBlock",
-                  "text": "Project",
                   "weight": "Bolder",
-                  "size": "Small",
                   "color": "Accent"
                 },
                 {
                   "type": "TextBlock",
                   "text": "${projectName}",
+                  "size": "Large",
                   "weight": "Bolder",
-                  "size": "Medium",
+                  "spacing": "None"
+                },
+                {
+                  "type": "TextBlock",
+                  "text": "Phase ${phase} | Submitted ${submittedDate}",
+                  "size": "Small",
+                  "isSubtle": true,
+                  "spacing": "None"
+                },
+                {
+                  "type": "TextBlock",
+                  "text": "Submitted by ${submittedBy}",
+                  "size": "Small",
+                  "isSubtle": true,
                   "spacing": "None"
                 }
               ]
@@ -78,204 +51,85 @@
             {
               "type": "Column",
               "width": "auto",
+              "verticalContentAlignment": "Center",
               "items": [
-                {
-                  "type": "TextBlock",
-                  "text": "Phase",
-                  "weight": "Bolder",
-                  "size": "Small",
-                  "color": "Accent"
-                },
-                {
-                  "type": "TextBlock",
-                  "text": "${phase}",
-                  "weight": "Bolder",
-                  "size": "Medium",
-                  "spacing": "None"
-                }
-              ]
-            },
-            {
-              "type": "Column",
-              "width": "auto",
-              "items": [
-                {
-                  "type": "TextBlock",
-                  "text": "Submitted",
-                  "weight": "Bolder",
-                  "size": "Small",
-                  "color": "Accent"
-                },
-                {
-                  "type": "TextBlock",
-                  "text": "${submittedDate}",
-                  "size": "Small",
-                  "spacing": "None"
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "type": "Container",
-      "style": "${aiStatusStyle}",
-      "bleed": false,
-      "spacing": "Medium",
-      "items": [
-        {
-          "type": "ColumnSet",
-          "columns": [
-            {
-              "type": "Column",
-              "width": "stretch",
-              "items": [
-                {
-                  "type": "TextBlock",
-                  "text": "AI Completeness Score",
-                  "weight": "Bolder",
-                  "size": "Small"
-                },
                 {
                   "type": "TextBlock",
                   "text": "${aiScore}%",
-                  "weight": "Bolder",
                   "size": "ExtraLarge",
-                  "spacing": "None"
-                }
-              ]
-            },
-            {
-              "type": "Column",
-              "width": "auto",
-              "items": [
-                {
-                  "type": "TextBlock",
-                  "text": "Status",
                   "weight": "Bolder",
-                  "size": "Small"
+                  "color": "${aiStatusColor}",
+                  "horizontalAlignment": "Right"
                 },
                 {
                   "type": "TextBlock",
                   "text": "${aiStatus}",
+                  "size": "Small",
                   "weight": "Bolder",
-                  "size": "Large",
+                  "color": "${aiStatusColor}",
+                  "horizontalAlignment": "Right",
                   "spacing": "None"
-                }
-              ],
-              "verticalContentAlignment": "Center"
-            },
-            {
-              "type": "Column",
-              "width": "auto",
-              "items": [
-                {
-                  "type": "TextBlock",
-                  "text": "AI Recommendation",
-                  "weight": "Bolder",
-                  "size": "Small"
-                },
-                {
-                  "type": "TextBlock",
-                  "text": "${aiRecommendation}",
-                  "weight": "Bolder",
-                  "size": "Medium",
-                  "spacing": "None"
-                }
-              ],
-              "verticalContentAlignment": "Center"
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "type": "Container",
-      "spacing": "Medium",
-      "items": [
-        {
-          "type": "TextBlock",
-          "text": "AI Summary",
-          "weight": "Bolder",
-          "size": "Small",
-          "color": "Accent"
-        },
-        {
-          "type": "TextBlock",
-          "text": "${aiSummary}",
-          "wrap": true
-        }
-      ]
-    },
-    {
-      "type": "Container",
-      "spacing": "Medium",
-      "items": [
-        {
-          "type": "TextBlock",
-          "text": "Document Review Results",
-          "weight": "Bolder",
-          "size": "Small",
-          "color": "Accent"
-        },
-        {
-          "type": "Table",
-          "gridStyle": "default",
-          "firstRowAsHeaders": true,
-          "showGridLines": true,
-          "columns": [
-            { "width": 3 },
-            { "width": 2 },
-            { "width": 2 },
-            { "width": 4 }
-          ],
-          "rows": [
-            {
-              "type": "TableRow",
-              "style": "emphasis",
-              "cells": [
-                {
-                  "type": "TableCell",
-                  "items": [{ "type": "TextBlock", "text": "Document", "weight": "Bolder", "size": "Small" }]
-                },
-                {
-                  "type": "TableCell",
-                  "items": [{ "type": "TextBlock", "text": "Template", "weight": "Bolder", "size": "Small" }]
-                },
-                {
-                  "type": "TableCell",
-                  "items": [{ "type": "TextBlock", "text": "Status", "weight": "Bolder", "size": "Small" }]
-                },
-                {
-                  "type": "TableCell",
-                  "items": [{ "type": "TextBlock", "text": "Reason / Note", "weight": "Bolder", "size": "Small" }]
                 }
               ]
             }
           ]
-        },
-        {
-          "type": "TextBlock",
-          "text": "${documentTableRows}",
-          "wrap": true,
-          "size": "Small",
-          "isSubtle": true,
-          "spacing": "None"
         }
       ]
     },
     {
       "type": "Container",
       "spacing": "Medium",
-      "isVisible": "${hasMissingDocuments}",
+      "items": [
+        {
+          "type": "FactSet",
+          "facts": [
+            {
+              "title": "Recommendation",
+              "value": "${aiRecommendation}"
+            },
+            {
+              "title": "Report",
+              "value": "${reportLink}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "TextBlock",
+      "text": "${aiSummary}",
+      "wrap": true,
+      "spacing": "Medium"
+    },
+    {
+      "type": "Container",
+      "spacing": "Medium",
+      "items": [
+        {
+          "type": "TextBlock",
+          "text": "Document Findings",
+          "size": "Small",
+          "weight": "Bolder",
+          "color": "Accent"
+        },
+        {
+          "type": "TextBlock",
+          "text": "${documentDigest}",
+          "wrap": true,
+          "size": "Small"
+        }
+      ]
+    },
+    {
+      "type": "Container",
+      "spacing": "Medium",
       "style": "attention",
       "items": [
         {
           "type": "TextBlock",
-          "text": "⚠️ Action Required",
-          "weight": "Bolder",
-          "size": "Small"
+          "text": "Action Required",
+          "size": "Small",
+          "weight": "Bolder"
         },
         {
           "type": "TextBlock",
@@ -288,59 +142,26 @@
     {
       "type": "Container",
       "spacing": "Medium",
+      "style": "default",
       "items": [
         {
           "type": "TextBlock",
-          "text": "📎 Full AI report saved to SharePoint: ${reportLink}",
-          "wrap": true,
+          "text": "Human Decision Required",
           "size": "Small",
-          "isSubtle": true
-        }
-      ]
-    },
-    {
-      "type": "Container",
-      "spacing": "Large",
-      "style": "emphasis",
-      "items": [
-        {
-          "type": "TextBlock",
-          "text": "Project Manager Decision",
           "weight": "Bolder",
-          "size": "Medium"
+          "color": "Accent"
         },
         {
           "type": "TextBlock",
-          "text": "You are the decision-maker. The AI has identified completeness issues (if any). Review the report above and select your decision.",
+          "text": "The AI review is advisory only. Please review the findings and record the final decision below.",
           "wrap": true,
           "size": "Small",
           "isSubtle": true
-        },
-        {
-          "type": "Input.ChoiceSet",
-          "id": "decision",
-          "style": "expanded",
-          "isRequired": true,
-          "errorMessage": "Please select a decision to proceed.",
-          "choices": [
-            {
-              "title": "✅  Approve — Proceed to next phase",
-              "value": "approve"
-            },
-            {
-              "title": "🔄  Request Changes — Return to project team",
-              "value": "request_changes"
-            },
-            {
-              "title": "⬆️  Escalate — Refer to Project Sponsor",
-              "value": "escalate"
-            }
-          ]
         },
         {
           "type": "Input.Text",
           "id": "pmComment",
-          "placeholder": "Optional: Add a comment or note for the project team ...",
+          "placeholder": "Optional decision note",
           "isMultiline": true,
           "maxLength": 500
         }
@@ -350,13 +171,25 @@
   "actions": [
     {
       "type": "Action.Submit",
-      "title": "Submit Decision",
+      "title": "Approve - GO",
       "style": "positive",
       "data": {
-        "actionType": "phaseGateDecision",
-        "submissionId": "${submissionId}",
-        "projectName": "${projectName}",
-        "phase": "${phase}"
+        "decision": "approve"
+      }
+    },
+    {
+      "type": "Action.Submit",
+      "title": "Request Changes - NO GO",
+      "style": "destructive",
+      "data": {
+        "decision": "request_changes"
+      }
+    },
+    {
+      "type": "Action.Submit",
+      "title": "Escalate to Sponsor",
+      "data": {
+        "decision": "escalate"
       }
     }
   ]

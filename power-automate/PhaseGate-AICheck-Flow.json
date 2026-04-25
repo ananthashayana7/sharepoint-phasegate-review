@@ -1,6 +1,6 @@
 {
   "name": "PhaseGate-AICheck",
-  "description": "AI-Supported Phase Gate Review — automatically checks document completeness in SharePoint when a PM submits a phase gate request, calls AI API for analysis, and posts an Adaptive Card to Teams for PM decision.",
+  "description": "AI-supported phase gate review that compares SharePoint files against the phase checklist, stores the AI review, posts a Teams card, and records the final human decision.",
   "properties": {
     "connectionReferences": {
       "shared_sharepointonline": {
@@ -38,17 +38,22 @@
         "TeamsTeamId": {
           "defaultValue": "YOUR-TEAMS-TEAM-ID",
           "type": "String",
-          "description": "Microsoft Teams team ID for the Phase Gate Reviews team"
+          "description": "Microsoft Teams team ID for the review channel"
         },
         "TeamsChannelId": {
           "defaultValue": "YOUR-TEAMS-CHANNEL-ID",
           "type": "String",
-          "description": "Microsoft Teams channel ID for the Phase Gate Reviews channel"
+          "description": "Microsoft Teams channel ID for the review channel"
         },
         "AIApiEndpoint": {
           "defaultValue": "https://YOUR-RESOURCE.openai.azure.com/openai/deployments/gpt-4o/chat/completions?api-version=2024-02-01",
           "type": "String",
-          "description": "Azure OpenAI endpoint URL. For Claude: https://api.anthropic.com/v1/messages"
+          "description": "Full Azure OpenAI chat completions endpoint"
+        },
+        "SponsorEmail": {
+          "defaultValue": "sponsor@your-company.com",
+          "type": "String",
+          "description": "Email address used for escalation notifications"
         }
       },
       "triggers": {
@@ -67,13 +72,76 @@
             "frequency": "Minute",
             "interval": 1
           },
-          "splitOn": "@triggerBody()?['value']",
-          "metadata": {
-            "description": "Triggers when a new item is added to the Phase Gate Submissions list in SharePoint"
-          }
+          "splitOn": "@triggerBody()?['value']"
         }
       },
       "actions": {
+        "Compose_Project_Name": {
+          "type": "Compose",
+          "inputs": "@coalesce(triggerBody()?['ProjectName'], triggerBody()?['Title'])",
+          "runAfter": {}
+        },
+        "Compose_Phase_Code": {
+          "type": "Compose",
+          "inputs": "@coalesce(triggerBody()?['Phase']?['Value'], triggerBody()?['Phase'])",
+          "runAfter": {
+            "Compose_Project_Name": [
+              "Succeeded"
+            ]
+          }
+        },
+        "Compose_Submitted_Date": {
+          "type": "Compose",
+          "inputs": "@coalesce(triggerBody()?['SubmittedDate'], triggerBody()?['Created'])",
+          "runAfter": {
+            "Compose_Phase_Code": [
+              "Succeeded"
+            ]
+          }
+        },
+        "Compose_Submitted_By_Email": {
+          "type": "Compose",
+          "inputs": "@coalesce(triggerBody()?['SubmittedBy']?['Email'], triggerBody()?['SubmittedBy/Email'], triggerBody()?['Author']?['Email'])",
+          "runAfter": {
+            "Compose_Submitted_Date": [
+              "Succeeded"
+            ]
+          }
+        },
+        "Compose_Submitted_By_Name": {
+          "type": "Compose",
+          "inputs": "@coalesce(triggerBody()?['SubmittedBy']?['DisplayName'], triggerBody()?['SubmittedBy/DisplayName'], triggerBody()?['Author']?['DisplayName'])",
+          "runAfter": {
+            "Compose_Submitted_By_Email": [
+              "Succeeded"
+            ]
+          }
+        },
+        "Compose_Phase_Folder_Map": {
+          "type": "Compose",
+          "inputs": {
+            "P0": "01_P0_Initiation",
+            "P1": "02_P1_Offers",
+            "P2": "03_P2_Planning",
+            "P3": "04_P3_Execution",
+            "P4": "05_P4_Monitoring",
+            "P5": "06_P5_Closure"
+          },
+          "runAfter": {
+            "Compose_Submitted_By_Name": [
+              "Succeeded"
+            ]
+          }
+        },
+        "Compose_Phase_Folder_Name": {
+          "type": "Compose",
+          "inputs": "@outputs('Compose_Phase_Folder_Map')?[outputs('Compose_Phase_Code')]",
+          "runAfter": {
+            "Compose_Phase_Folder_Map": [
+              "Succeeded"
+            ]
+          }
+        },
         "Update_status_to_Under_Review": {
           "type": "ApiConnection",
           "inputs": {
@@ -88,9 +156,10 @@
               "ReviewStatus": "Under Review"
             }
           },
-          "runAfter": {},
-          "metadata": {
-            "description": "Mark submission as Under Review immediately so PM knows it is being processed"
+          "runAfter": {
+            "Compose_Phase_Folder_Name": [
+              "Succeeded"
+            ]
           }
         },
         "Get_project_documents_from_SharePoint": {
@@ -102,16 +171,15 @@
               }
             },
             "method": "get",
-            "path": "/datasets/@{encodeURIComponent(encodeURIComponent(parameters('SharePointSiteUrl')))}/foldersV2/@{encodeURIComponent(encodeURIComponent(concat('Project Documents/0', if(equals(triggerBody()?['Phase'], 'P0'), '1_P0_Initiation', if(equals(triggerBody()?['Phase'], 'P1'), '2_P1_Offers', if(equals(triggerBody()?['Phase'], 'P2'), '3_P2_Planning', if(equals(triggerBody()?['Phase'], 'P3'), '4_P3_Execution', if(equals(triggerBody()?['Phase'], 'P4'), '5_P4_Monitoring', '6_P5_Closure'))))))))}",
+            "path": "/datasets/@{encodeURIComponent(encodeURIComponent(parameters('SharePointSiteUrl')))}/foldersV2/@{encodeURIComponent(encodeURIComponent(concat('Project Documents/', outputs('Compose_Phase_Folder_Name'))))}",
             "queries": {
               "$top": 200
             }
           },
           "runAfter": {
-            "Update_status_to_Under_Review": ["Succeeded"]
-          },
-          "metadata": {
-            "description": "Fetch all files from the phase-specific folder in Project Documents"
+            "Update_status_to_Under_Review": [
+              "Succeeded"
+            ]
           }
         },
         "Get_document_checklist_for_phase": {
@@ -125,14 +193,14 @@
             "method": "get",
             "path": "/datasets/@{encodeURIComponent(encodeURIComponent(parameters('SharePointSiteUrl')))}/tables/@{encodeURIComponent(encodeURIComponent('Document Checklist'))}/items",
             "queries": {
-              "$filter": "ChecklistPhase eq '@{triggerBody()?['Phase']}'"
+              "$filter": "ChecklistPhase eq '@{outputs('Compose_Phase_Code')}'",
+              "$select": "Title,DocumentName,TemplateReference,Responsible,IsMandatory,FilenamePattern,CompletenessCriteria,CompletenessRule"
             }
           },
           "runAfter": {
-            "Update_status_to_Under_Review": ["Succeeded"]
-          },
-          "metadata": {
-            "description": "Load the mandatory document checklist for the submitted phase from SharePoint"
+            "Update_status_to_Under_Review": [
+              "Succeeded"
+            ]
           }
         },
         "Build_file_list_string": {
@@ -147,7 +215,9 @@
             ]
           },
           "runAfter": {
-            "Get_project_documents_from_SharePoint": ["Succeeded"]
+            "Get_project_documents_from_SharePoint": [
+              "Succeeded"
+            ]
           }
         },
         "Append_each_file_to_list": {
@@ -163,7 +233,9 @@
             }
           },
           "runAfter": {
-            "Build_file_list_string": ["Succeeded"]
+            "Build_file_list_string": [
+              "Succeeded"
+            ]
           }
         },
         "Build_checklist_string": {
@@ -178,7 +250,9 @@
             ]
           },
           "runAfter": {
-            "Get_document_checklist_for_phase": ["Succeeded"]
+            "Get_document_checklist_for_phase": [
+              "Succeeded"
+            ]
           }
         },
         "Append_each_checklist_item": {
@@ -189,20 +263,26 @@
               "type": "AppendToStringVariable",
               "inputs": {
                 "name": "ChecklistString",
-                "value": "@{items('Append_each_checklist_item')?['DocumentName']} | @{items('Append_each_checklist_item')?['TemplateReference']} | @{items('Append_each_checklist_item')?['Responsible']} | Is Mandatory: @{if(items('Append_each_checklist_item')?['IsMandatory'], 'Yes', 'No')} | @{items('Append_each_checklist_item')?['CompletenessRule']}\n"
+                "value": "@{coalesce(items('Append_each_checklist_item')?['Title'], items('Append_each_checklist_item')?['DocumentName'])} | @{items('Append_each_checklist_item')?['TemplateReference']} | @{coalesce(items('Append_each_checklist_item')?['Responsible']?['Value'], items('Append_each_checklist_item')?['Responsible'])} | Is Mandatory: @{if(or(equals(items('Append_each_checklist_item')?['IsMandatory'], true), equals(items('Append_each_checklist_item')?['IsMandatory'], 'Yes')), 'Yes', 'No')} | Filename Pattern: @{coalesce(items('Append_each_checklist_item')?['FilenamePattern'], 'n/a')} | Completeness Criteria: @{coalesce(items('Append_each_checklist_item')?['CompletenessCriteria'], items('Append_each_checklist_item')?['CompletenessRule'], 'No completeness criteria supplied')}\n"
               }
             }
           },
           "runAfter": {
-            "Build_checklist_string": ["Succeeded"]
+            "Build_checklist_string": [
+              "Succeeded"
+            ]
           }
         },
         "Compose_AI_user_prompt": {
           "type": "Compose",
-          "inputs": "Project: @{triggerBody()?['ProjectName']}\nPhase: @{triggerBody()?['Phase']}\nSubmission ID: @{triggerBody()?['ID']}\nReview Date: @{utcNow('yyyy-MM-dd')}\n\n--- DOCUMENTS FOUND IN SHAREPOINT ---\n@{variables('FileListString')}\n--- MANDATORY DOCUMENT CHECKLIST FOR THIS PHASE ---\n@{variables('ChecklistString')}\n--- INSTRUCTIONS ---\nCompare the documents found in SharePoint against the mandatory checklist above.\nApply the status definitions and scoring rules from your system instructions.\nIf a file name differs only in spacing, capitalisation, or version suffix from a checklist entry, treat it as a match — flag as 'incomplete' rather than 'missing'.\nReturn ONLY the following JSON. No preamble, no markdown, no explanation.\n\n{\"score\":0-100,\"status\":\"RED|YELLOW|GREEN\",\"summary\":\"text\",\"documents\":[{\"name\":\"...\",\"template\":\"TMPL_...\",\"owner\":\"...\",\"status\":\"missing|incomplete|complete\",\"reason\":\"...\"}],\"recommendation\":\"Grant Release|Postpone|Escalate\",\"action_required\":[\"...\"]}",
+          "inputs": "Project: @{outputs('Compose_Project_Name')}\nPhase: @{outputs('Compose_Phase_Code')}\nSubmission ID: @{triggerBody()?['ID']}\nReview Date: @{utcNow('yyyy-MM-dd')}\n\nDocuments found in SharePoint (filename and metadata only):\n@{variables('FileListString')}\nChecklist entries for this phase:\n@{variables('ChecklistString')}\n\nInstructions:\n- Evaluate only the evidence above.\n- Do not claim that you inspected document contents unless document text was explicitly supplied.\n- Treat a filename as a match when it is a case-insensitive match for the document name or filename pattern.\n- If a filename only partially matches, mark the document as incomplete rather than missing.\n- Only mandatory documents count toward the score.\n- Return only JSON.\n\nReturn this JSON shape:\n{\"score\":0,\"status\":\"RED|YELLOW|GREEN\",\"summary\":\"short executive summary\",\"documents\":[{\"name\":\"document name\",\"template\":\"template reference\",\"owner\":\"responsible party\",\"status\":\"missing|incomplete|complete\",\"reason\":\"brief justification\"}],\"recommendation\":\"Grant Release|Postpone|Escalate\",\"action_required\":[\"specific action item\"]}",
           "runAfter": {
-            "Append_each_file_to_list": ["Succeeded"],
-            "Append_each_checklist_item": ["Succeeded"]
+            "Append_each_file_to_list": [
+              "Succeeded"
+            ],
+            "Append_each_checklist_item": [
+              "Succeeded"
+            ]
           }
         },
         "Call_AI_API": {
@@ -217,11 +297,11 @@
             "body": {
               "model": "gpt-4o",
               "max_tokens": 1500,
-              "temperature": 0,
+              "temperature": 0.1,
               "messages": [
                 {
                   "role": "system",
-                  "content": "You are a project management document reviewer. Your job is to check whether all mandatory documents are present and complete for a project phase gate. Be precise and structured. Always respond in valid JSON only — no preamble, no explanation, no markdown."
+                  "content": "You are a project management document reviewer. Evaluate required phase gate documents using only the checklist metadata and SharePoint file metadata supplied in the prompt. Do not claim that you inspected document body text unless text content is explicitly provided. Match files case-insensitively against document names and filename patterns. If evidence is weak, choose incomplete rather than complete. Return valid JSON only with no markdown or commentary."
                 },
                 {
                   "role": "user",
@@ -231,10 +311,9 @@
             }
           },
           "runAfter": {
-            "Compose_AI_user_prompt": ["Succeeded"]
-          },
-          "metadata": {
-            "description": "Call Azure OpenAI GPT-4o to review document completeness. Requires Premium connector. API key stored as Environment Variable AI_API_KEY."
+            "Compose_AI_user_prompt": [
+              "Succeeded"
+            ]
           }
         },
         "Parse_AI_response": {
@@ -244,33 +323,134 @@
             "schema": {
               "type": "object",
               "properties": {
-                "score": { "type": "integer" },
-                "status": { "type": "string", "enum": ["RED", "YELLOW", "GREEN"] },
-                "summary": { "type": "string" },
+                "score": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "RED",
+                    "YELLOW",
+                    "GREEN"
+                  ]
+                },
+                "summary": {
+                  "type": "string"
+                },
                 "documents": {
                   "type": "array",
                   "items": {
                     "type": "object",
                     "properties": {
-                      "name": { "type": "string" },
-                      "template": { "type": "string" },
-                      "owner": { "type": "string" },
-                      "status": { "type": "string", "enum": ["missing", "incomplete", "complete"] },
-                      "reason": { "type": "string" }
-                    }
+                      "name": {
+                        "type": "string"
+                      },
+                      "template": {
+                        "type": "string"
+                      },
+                      "owner": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "missing",
+                          "incomplete",
+                          "complete"
+                        ]
+                      },
+                      "reason": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "template",
+                      "owner",
+                      "status",
+                      "reason"
+                    ]
                   }
                 },
-                "recommendation": { "type": "string" },
+                "recommendation": {
+                  "type": "string"
+                },
                 "action_required": {
                   "type": "array",
-                  "items": { "type": "string" }
+                  "items": {
+                    "type": "string"
+                  }
                 }
               },
-              "required": ["score", "status", "summary", "documents", "recommendation", "action_required"]
+              "required": [
+                "score",
+                "status",
+                "summary",
+                "documents",
+                "recommendation",
+                "action_required"
+              ]
             }
           },
           "runAfter": {
-            "Call_AI_API": ["Succeeded"]
+            "Call_AI_API": [
+              "Succeeded"
+            ]
+          }
+        },
+        "Compose_Action_Required": {
+          "type": "Compose",
+          "inputs": "@if(equals(length(body('Parse_AI_response')?['action_required']), 0), 'No AI action items were returned.', join(body('Parse_AI_response')?['action_required'], ' | '))",
+          "runAfter": {
+            "Parse_AI_response": [
+              "Succeeded"
+            ]
+          }
+        },
+        "Compose_AI_Status_Color": {
+          "type": "Compose",
+          "inputs": "@if(equals(body('Parse_AI_response')?['status'], 'GREEN'), 'Good', if(equals(body('Parse_AI_response')?['status'], 'YELLOW'), 'Warning', 'Attention'))",
+          "runAfter": {
+            "Parse_AI_response": [
+              "Succeeded"
+            ]
+          }
+        },
+        "Build_document_digest": {
+          "type": "InitializeVariable",
+          "inputs": {
+            "variables": [
+              {
+                "name": "DocumentDigest",
+                "type": "string",
+                "value": ""
+              }
+            ]
+          },
+          "runAfter": {
+            "Parse_AI_response": [
+              "Succeeded"
+            ]
+          }
+        },
+        "Append_each_document_result": {
+          "type": "Foreach",
+          "foreach": "@body('Parse_AI_response')?['documents']",
+          "actions": {
+            "Append_document_digest_line": {
+              "type": "AppendToStringVariable",
+              "inputs": {
+                "name": "DocumentDigest",
+                "value": "@{concat('- [', toUpper(items('Append_each_document_result')?['status']), '] ', items('Append_each_document_result')?['name'], ' (', items('Append_each_document_result')?['template'], '; ', items('Append_each_document_result')?['owner'], '): ', items('Append_each_document_result')?['reason'], decodeUriComponent('%0A'))}"
+              }
+            }
+          },
+          "runAfter": {
+            "Build_document_digest": [
+              "Succeeded"
+            ]
           }
         },
         "Save_AI_report_to_SharePoint": {
@@ -286,18 +466,32 @@
             "body": "@body('Call_AI_API')?['choices']?[0]?['message']?['content']",
             "queries": {
               "folderPath": "/Project Documents/AI_Reports",
-              "name": "@{triggerBody()?['ProjectName']}-@{triggerBody()?['Phase']}-AIReport-@{formatDateTime(utcNow(), 'yyyyMMdd-HHmm')}.json",
+              "name": "@{outputs('Compose_Project_Name')}-@{outputs('Compose_Phase_Code')}-AIReport-@{formatDateTime(utcNow(), 'yyyyMMdd-HHmmss')}.json",
               "queryParametersSingleEncoded": true
             }
           },
           "runAfter": {
-            "Parse_AI_response": ["Succeeded"]
-          },
-          "metadata": {
-            "description": "Save the full AI response as a JSON file in SharePoint for audit trail"
+            "Append_each_document_result": [
+              "Succeeded"
+            ],
+            "Compose_Action_Required": [
+              "Succeeded"
+            ],
+            "Compose_AI_Status_Color": [
+              "Succeeded"
+            ]
           }
         },
-        "Update_submission_with_AI_score": {
+        "Compose_Report_Link": {
+          "type": "Compose",
+          "inputs": "@concat(parameters('SharePointSiteUrl'), body('Save_AI_report_to_SharePoint')?['Path'])",
+          "runAfter": {
+            "Save_AI_report_to_SharePoint": [
+              "Succeeded"
+            ]
+          }
+        },
+        "Update_submission_with_AI_outputs": {
           "type": "ApiConnection",
           "inputs": {
             "host": {
@@ -309,45 +503,235 @@
             "path": "/datasets/@{encodeURIComponent(encodeURIComponent(parameters('SharePointSiteUrl')))}/tables/@{encodeURIComponent(encodeURIComponent('Phase Gate Submissions'))}/items/@{encodeURIComponent(triggerBody()?['ID'])}",
             "body": {
               "AIScore": "@body('Parse_AI_response')?['score']",
+              "AIRecommendation": "@body('Parse_AI_response')?['recommendation']",
               "AIReportLink": {
-                "Url": "@{body('Save_AI_report_to_SharePoint')?['Path']}",
+                "Url": "@{outputs('Compose_Report_Link')}",
                 "Description": "AI Review Report"
               }
             }
           },
           "runAfter": {
-            "Save_AI_report_to_SharePoint": ["Succeeded"]
+            "Compose_Report_Link": [
+              "Succeeded"
+            ]
           }
         },
-        "Post_Adaptive_Card_and_wait_for_PM_decision": {
-          "type": "ApiConnection",
+        "Post_Review_Card_To_Teams_And_Wait": {
+          "type": "ApiConnectionWebhook",
           "inputs": {
             "host": {
               "connection": {
                 "name": "@parameters('$connections')['shared_teams']['connectionId']"
               }
             },
+            "path": "/v1.0/teams/@{encodeURIComponent(parameters('TeamsTeamId'))}/channels/@{encodeURIComponent(parameters('TeamsChannelId'))}/messages/adaptivecard/waitForResponse",
             "method": "post",
-            "path": "/v1.0/teams/@{encodeURIComponent(parameters('TeamsTeamId'))}/channels/@{encodeURIComponent(parameters('TeamsChannelId'))}/messages/adaptiveCard/waitForResponse",
             "body": {
-              "messageBody": "@{replace(replace(replace(replace(replace(replace(replace(string(body('Get_Adaptive_Card_Template')), '${projectName}', triggerBody()?['ProjectName']), '${phase}', triggerBody()?['Phase']), '${submittedDate}', formatDateTime(triggerBody()?['SubmittedDate'], 'dd MMM yyyy')), '${aiScore}', string(body('Parse_AI_response')?['score'])), '${aiStatus}', body('Parse_AI_response')?['status']), '${aiSummary}', body('Parse_AI_response')?['summary']), '${aiRecommendation}', body('Parse_AI_response')?['recommendation'])}",
-              "updateMessage": "Thank you — your decision has been recorded.",
-              "recipient": {
-                "to": "@triggerBody()?['SubmittedBy/Email']"
+              "notificationUrl": "@listCallbackUrl()",
+              "body": {
+                "messageBody": {
+                  "type": "AdaptiveCard",
+                  "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+                  "version": "1.4",
+                  "msteams": {
+                    "width": "Full"
+                  },
+                  "body": [
+                    {
+                      "type": "Container",
+                      "style": "emphasis",
+                      "bleed": true,
+                      "items": [
+                        {
+                          "type": "ColumnSet",
+                          "columns": [
+                            {
+                              "type": "Column",
+                              "width": "stretch",
+                              "items": [
+                                {
+                                  "type": "TextBlock",
+                                  "text": "PHASE GATE REVIEW",
+                                  "size": "Small",
+                                  "weight": "Bolder",
+                                  "color": "Accent"
+                                },
+                                {
+                                  "type": "TextBlock",
+                                  "text": "@{outputs('Compose_Project_Name')}",
+                                  "size": "Large",
+                                  "weight": "Bolder",
+                                  "spacing": "None"
+                                },
+                                {
+                                  "type": "TextBlock",
+                                  "text": "@{concat('Phase ', outputs('Compose_Phase_Code'), ' | Submitted ', formatDateTime(outputs('Compose_Submitted_Date'), 'dd MMM yyyy'))}",
+                                  "size": "Small",
+                                  "isSubtle": true,
+                                  "spacing": "None"
+                                },
+                                {
+                                  "type": "TextBlock",
+                                  "text": "@{concat('Submitted by ', outputs('Compose_Submitted_By_Name'))}",
+                                  "size": "Small",
+                                  "isSubtle": true,
+                                  "spacing": "None"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "Column",
+                              "width": "auto",
+                              "verticalContentAlignment": "Center",
+                              "items": [
+                                {
+                                  "type": "TextBlock",
+                                  "text": "@{concat(string(body('Parse_AI_response')?['score']), '%')}",
+                                  "size": "ExtraLarge",
+                                  "weight": "Bolder",
+                                  "color": "@{outputs('Compose_AI_Status_Color')}",
+                                  "horizontalAlignment": "Right"
+                                },
+                                {
+                                  "type": "TextBlock",
+                                  "text": "@{body('Parse_AI_response')?['status']}",
+                                  "size": "Small",
+                                  "weight": "Bolder",
+                                  "color": "@{outputs('Compose_AI_Status_Color')}",
+                                  "horizontalAlignment": "Right",
+                                  "spacing": "None"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "FactSet",
+                      "spacing": "Medium",
+                      "facts": [
+                        {
+                          "title": "Recommendation",
+                          "value": "@{body('Parse_AI_response')?['recommendation']}"
+                        },
+                        {
+                          "title": "Report",
+                          "value": "@{outputs('Compose_Report_Link')}"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "TextBlock",
+                      "text": "@{body('Parse_AI_response')?['summary']}",
+                      "wrap": true,
+                      "spacing": "Medium"
+                    },
+                    {
+                      "type": "Container",
+                      "spacing": "Medium",
+                      "items": [
+                        {
+                          "type": "TextBlock",
+                          "text": "Document Findings",
+                          "size": "Small",
+                          "weight": "Bolder",
+                          "color": "Accent"
+                        },
+                        {
+                          "type": "TextBlock",
+                          "text": "@{variables('DocumentDigest')}",
+                          "wrap": true,
+                          "size": "Small"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "Container",
+                      "spacing": "Medium",
+                      "style": "attention",
+                      "items": [
+                        {
+                          "type": "TextBlock",
+                          "text": "Action Required",
+                          "size": "Small",
+                          "weight": "Bolder"
+                        },
+                        {
+                          "type": "TextBlock",
+                          "text": "@{outputs('Compose_Action_Required')}",
+                          "wrap": true,
+                          "size": "Small"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "Container",
+                      "spacing": "Medium",
+                      "items": [
+                        {
+                          "type": "TextBlock",
+                          "text": "Human Decision Required",
+                          "size": "Small",
+                          "weight": "Bolder",
+                          "color": "Accent"
+                        },
+                        {
+                          "type": "TextBlock",
+                          "text": "The AI review is advisory only. Please review the findings and record the final decision below.",
+                          "wrap": true,
+                          "size": "Small",
+                          "isSubtle": true
+                        },
+                        {
+                          "type": "Input.Text",
+                          "id": "pmComment",
+                          "placeholder": "Optional decision note",
+                          "isMultiline": true,
+                          "maxLength": 500
+                        }
+                      ]
+                    }
+                  ],
+                  "actions": [
+                    {
+                      "type": "Action.Submit",
+                      "title": "Approve - GO",
+                      "style": "positive",
+                      "data": {
+                        "decision": "approve"
+                      }
+                    },
+                    {
+                      "type": "Action.Submit",
+                      "title": "Request Changes - NO GO",
+                      "style": "destructive",
+                      "data": {
+                        "decision": "request_changes"
+                      }
+                    },
+                    {
+                      "type": "Action.Submit",
+                      "title": "Escalate to Sponsor",
+                      "data": {
+                        "decision": "escalate"
+                      }
+                    }
+                  ]
+                }
               }
             }
           },
           "runAfter": {
-            "Update_submission_with_AI_score": ["Succeeded"]
+            "Update_submission_with_AI_outputs": [
+              "Succeeded"
+            ]
           },
-          "timeout": "P30D",
-          "metadata": {
-            "description": "Post the AI review card to Teams and wait up to 30 days for PM to submit their Go/No-Go decision"
-          }
+          "timeout": "P30D"
         },
         "Switch_on_PM_decision": {
           "type": "Switch",
-          "expression": "@body('Post_Adaptive_Card_and_wait_for_PM_decision')?['decision']",
+          "expression": "@body('Post_Review_Card_To_Teams_And_Wait')?['decision']",
           "cases": {
             "Approve": {
               "case": "approve",
@@ -363,7 +747,9 @@
                     "method": "patch",
                     "path": "/datasets/@{encodeURIComponent(encodeURIComponent(parameters('SharePointSiteUrl')))}/tables/@{encodeURIComponent(encodeURIComponent('Phase Gate Submissions'))}/items/@{encodeURIComponent(triggerBody()?['ID'])}",
                     "body": {
-                      "ReviewStatus": "Approved"
+                      "ReviewStatus": "Approved",
+                      "DecisionDate": "@{utcNow()}",
+                      "DecisionComment": "@{coalesce(body('Post_Review_Card_To_Teams_And_Wait')?['pmComment'], '')}"
                     }
                   }
                 },
@@ -380,12 +766,14 @@
                     "body": {
                       "body": {
                         "contentType": "html",
-                        "content": "✅ <strong>@{triggerBody()?['ProjectName']}</strong> has passed the <strong>@{triggerBody()?['Phase']}</strong> gate. AI Score: @{body('Parse_AI_response')?['score']}%. PM Decision: Approved. Next phase can begin."
+                        "content": "<strong>@{outputs('Compose_Project_Name')}</strong> passed phase <strong>@{outputs('Compose_Phase_Code')}</strong>. AI score: @{body('Parse_AI_response')?['score']}%. Final PM decision: Approved."
                       }
                     }
                   },
                   "runAfter": {
-                    "Update_status_Approved": ["Succeeded"]
+                    "Update_status_Approved": [
+                      "Succeeded"
+                    ]
                   }
                 }
               }
@@ -404,11 +792,13 @@
                     "method": "patch",
                     "path": "/datasets/@{encodeURIComponent(encodeURIComponent(parameters('SharePointSiteUrl')))}/tables/@{encodeURIComponent(encodeURIComponent('Phase Gate Submissions'))}/items/@{encodeURIComponent(triggerBody()?['ID'])}",
                     "body": {
-                      "ReviewStatus": "Rejected"
+                      "ReviewStatus": "Rejected",
+                      "DecisionDate": "@{utcNow()}",
+                      "DecisionComment": "@{coalesce(body('Post_Review_Card_To_Teams_And_Wait')?['pmComment'], '')}"
                     }
                   }
                 },
-                "Notify_PM_of_required_changes": {
+                "Notify_team_of_required_changes": {
                   "type": "ApiConnection",
                   "inputs": {
                     "host": {
@@ -421,12 +811,14 @@
                     "body": {
                       "body": {
                         "contentType": "html",
-                        "content": "🔄 <strong>@{triggerBody()?['ProjectName']}</strong> — <strong>@{triggerBody()?['Phase']}</strong> gate: Changes Requested. AI Score: @{body('Parse_AI_response')?['score']}%. Please address the missing documents and resubmit. PM Comment: @{body('Post_Adaptive_Card_and_wait_for_PM_decision')?['pmComment']}"
+                        "content": "<strong>@{outputs('Compose_Project_Name')}</strong> phase <strong>@{outputs('Compose_Phase_Code')}</strong> requires changes. AI score: @{body('Parse_AI_response')?['score']}%. AI actions: @{outputs('Compose_Action_Required')}. PM comment: @{coalesce(body('Post_Review_Card_To_Teams_And_Wait')?['pmComment'], 'None provided')}."
                       }
                     }
                   },
                   "runAfter": {
-                    "Update_status_Rejected": ["Succeeded"]
+                    "Update_status_Rejected": [
+                      "Succeeded"
+                    ]
                   }
                 }
               }
@@ -445,11 +837,34 @@
                     "method": "patch",
                     "path": "/datasets/@{encodeURIComponent(encodeURIComponent(parameters('SharePointSiteUrl')))}/tables/@{encodeURIComponent(encodeURIComponent('Phase Gate Submissions'))}/items/@{encodeURIComponent(triggerBody()?['ID'])}",
                     "body": {
-                      "ReviewStatus": "Pending"
+                      "ReviewStatus": "Escalated",
+                      "DecisionDate": "@{utcNow()}",
+                      "DecisionComment": "@{coalesce(body('Post_Review_Card_To_Teams_And_Wait')?['pmComment'], '')}"
                     }
                   }
                 },
-                "Send_escalation_email_to_sponsor": {
+                "Send_escalation_message_to_sponsor": {
+                  "type": "ApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connection": {
+                        "name": "@parameters('$connections')['shared_teams']['connectionId']"
+                      }
+                    },
+                    "method": "post",
+                    "path": "/v1.0/chats/createAndSendMessage",
+                    "body": {
+                      "recipient": "@parameters('SponsorEmail')",
+                      "messageBody": "Phase gate escalation for @{outputs('Compose_Project_Name')} / @{outputs('Compose_Phase_Code')}. AI score: @{body('Parse_AI_response')?['score']}%. Summary: @{body('Parse_AI_response')?['summary']}. PM comment: @{coalesce(body('Post_Review_Card_To_Teams_And_Wait')?['pmComment'], 'None provided')}. Report: @{outputs('Compose_Report_Link')}"
+                    }
+                  },
+                  "runAfter": {
+                    "Update_status_Escalated": [
+                      "Succeeded"
+                    ]
+                  }
+                },
+                "Notify_channel_of_escalation": {
                   "type": "ApiConnection",
                   "inputs": {
                     "host": {
@@ -462,12 +877,14 @@
                     "body": {
                       "body": {
                         "contentType": "html",
-                        "content": "⬆️ <strong>@{triggerBody()?['ProjectName']}</strong> — <strong>@{triggerBody()?['Phase']}</strong> gate has been escalated to Project Sponsor. AI Score: @{body('Parse_AI_response')?['score']}%. PM Comment: @{body('Post_Adaptive_Card_and_wait_for_PM_decision')?['pmComment']}. Please review and advise."
+                        "content": "<strong>@{outputs('Compose_Project_Name')}</strong> phase <strong>@{outputs('Compose_Phase_Code')}</strong> has been escalated to the sponsor. AI score: @{body('Parse_AI_response')?['score']}%. PM comment: @{coalesce(body('Post_Review_Card_To_Teams_And_Wait')?['pmComment'], 'None provided')}."
                       }
                     }
                   },
                   "runAfter": {
-                    "Update_status_Escalated": ["Succeeded"]
+                    "Send_escalation_message_to_sponsor": [
+                      "Succeeded"
+                    ]
                   }
                 }
               }
@@ -477,7 +894,9 @@
             "actions": {}
           },
           "runAfter": {
-            "Post_Adaptive_Card_and_wait_for_PM_decision": ["Succeeded"]
+            "Post_Review_Card_To_Teams_And_Wait": [
+              "Succeeded"
+            ]
           }
         },
         "Send_confirmation_to_PM": {
@@ -491,12 +910,14 @@
             "method": "post",
             "path": "/v1.0/chats/createAndSendMessage",
             "body": {
-              "recipient": "@triggerBody()?['SubmittedBy/Email']",
-              "messageBody": "Phase gate review complete. Project: @{triggerBody()?['ProjectName']}. Phase: @{triggerBody()?['Phase']}. Decision: @{body('Post_Adaptive_Card_and_wait_for_PM_decision')?['decision']}. AI Score: @{body('Parse_AI_response')?['score']}%. Full report saved to SharePoint."
+              "recipient": "@outputs('Compose_Submitted_By_Email')",
+              "messageBody": "Phase gate review complete for @{outputs('Compose_Project_Name')} / @{outputs('Compose_Phase_Code')}. Final decision: @{body('Post_Review_Card_To_Teams_And_Wait')?['decision']}. AI score: @{body('Parse_AI_response')?['score']}%. Report: @{outputs('Compose_Report_Link')}"
             }
           },
           "runAfter": {
-            "Switch_on_PM_decision": ["Succeeded"]
+            "Switch_on_PM_decision": [
+              "Succeeded"
+            ]
           }
         },
         "Handle_flow_error": {
@@ -510,14 +931,27 @@
             "method": "post",
             "path": "/v1.0/chats/createAndSendMessage",
             "body": {
-              "recipient": "@triggerBody()?['SubmittedBy/Email']",
-              "messageBody": "⚠️ Phase Gate Review flow encountered an error for @{triggerBody()?['ProjectName']} - @{triggerBody()?['Phase']}. Submission ID: @{triggerBody()?['ID']}. Please contact your IT administrator and quote this submission ID."
+              "recipient": "@outputs('Compose_Submitted_By_Email')",
+              "messageBody": "The Phase Gate Review flow encountered an error for @{outputs('Compose_Project_Name')} / @{outputs('Compose_Phase_Code')}. Submission ID: @{triggerBody()?['ID']}. Please review the failed run in Power Automate."
             }
           },
           "runAfter": {
-            "Call_AI_API": ["Failed", "TimedOut"],
-            "Parse_AI_response": ["Failed"],
-            "Save_AI_report_to_SharePoint": ["Failed"]
+            "Call_AI_API": [
+              "Failed",
+              "TimedOut"
+            ],
+            "Parse_AI_response": [
+              "Failed",
+              "TimedOut"
+            ],
+            "Save_AI_report_to_SharePoint": [
+              "Failed",
+              "TimedOut"
+            ],
+            "Post_Review_Card_To_Teams_And_Wait": [
+              "Failed",
+              "TimedOut"
+            ]
           }
         }
       },
@@ -525,21 +959,23 @@
     }
   },
   "_setup_instructions": {
-    "step_1_import": "In Power Automate, go to My Flows → Import → Import Package (Legacy) and upload this JSON, OR go to Solutions → Import Solution if packaged as a solution.",
+    "step_1_import": "Import this file into Power Automate using Import Package (Legacy) or use it as the build reference.",
     "step_2_configure_parameters": {
-      "SharePointSiteUrl": "Replace with your full SharePoint site URL",
-      "TeamsTeamId": "Replace with the Teams team ID (found in Teams URL or via Graph Explorer)",
-      "TeamsChannelId": "Replace with the Teams channel ID",
-      "AIApiEndpoint": "Replace with your Azure OpenAI or Claude API endpoint"
+      "SharePointSiteUrl": "Full SharePoint site URL for the Phase Gate Reviews site",
+      "TeamsTeamId": "Target Microsoft Teams team ID",
+      "TeamsChannelId": "Target Microsoft Teams channel ID",
+      "AIApiEndpoint": "Full Azure OpenAI chat completions endpoint",
+      "SponsorEmail": "Email address that should receive escalations"
     },
     "step_3_api_key": {
-      "instruction": "Store the AI API key as a Power Automate Environment Variable of type Secret",
-      "path": "Solutions → Default Solution → Environment Variables → + New",
+      "instruction": "Create a Power Automate Environment Variable named AI_API_KEY of type Secret and reference it from the HTTP action.",
       "display_name": "AI_API_KEY",
-      "type": "Secret",
-      "reference_in_flow": "Reference it in the HTTP action headers using the dynamic content picker → Environment Variables → AI_API_KEY"
+      "type": "Secret"
     },
-    "step_4_connections": "Authenticate all connections (SharePoint and Teams) using your work account",
-    "step_5_test": "Add a test item to Phase Gate Submissions list in SharePoint and monitor the flow run history"
+    "step_4_validate": [
+      "Verify that the Document Checklist list contains Filename Pattern and Completeness Criteria columns.",
+      "Verify that Project Documents contains the AI_Reports folder.",
+      "Run the manual tests described in docs/implementation-guide.md."
+    ]
   }
 }

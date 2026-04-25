@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<pnp:Provisioning xmlns:pnp="http://schemas.dev.office.com/PnP/2022/09/ProvisioningSchema">
+  <pnp:Preferences Generator="Codex" />
+  <pnp:Templates ID="PHASEGATE">
+    <pnp:ProvisioningTemplate ID="PhaseGateReviewsTemplate" BaseSiteTemplate="GROUP#0" Scope="RootSite">
+      <pnp:SiteFields>
+        <Field ID="{4D53A606-4D67-4B3C-A560-80A21E1932C1}" Type="Choice" Name="Phase" StaticName="Phase" DisplayName="Phase" Group="Phase Gate Review">
+          <CHOICES>
+            <CHOICE>P0</CHOICE>
+            <CHOICE>P1</CHOICE>
+            <CHOICE>P2</CHOICE>
+            <CHOICE>P3</CHOICE>
+            <CHOICE>P4</CHOICE>
+            <CHOICE>P5</CHOICE>
+          </CHOICES>
+        </Field>
+        <Field ID="{7A2F93F4-6695-4633-93F3-97B4743DF34E}" Type="User" Name="SubmittedBy" StaticName="SubmittedBy" DisplayName="Submitted By" Group="Phase Gate Review" UserSelectionMode="PeopleOnly" />
+        <Field ID="{D676E603-1DF2-4C50-B58B-7FD2F5EF969E}" Type="DateTime" Name="SubmittedDate" StaticName="SubmittedDate" DisplayName="Submitted Date" Group="Phase Gate Review" />
+        <Field ID="{91F8DE80-0D32-45E0-BD58-95E4C4D79E51}" Type="Choice" Name="ReviewStatus" StaticName="ReviewStatus" DisplayName="Status" Group="Phase Gate Review">
+          <CHOICES>
+            <CHOICE>Pending</CHOICE>
+            <CHOICE>Under Review</CHOICE>
+            <CHOICE>Approved</CHOICE>
+            <CHOICE>Rejected</CHOICE>
+            <CHOICE>Escalated</CHOICE>
+          </CHOICES>
+        </Field>
+        <Field ID="{D0C8CB95-9F8E-47BF-B2C5-311841534599}" Type="Number" Name="AIScore" StaticName="AIScore" DisplayName="AI Score" Group="Phase Gate Review" />
+        <Field ID="{55538A46-7C80-4FB1-BD1A-83C4D4C2610D}" Type="Text" Name="AIRecommendation" StaticName="AIRecommendation" DisplayName="AI Recommendation" Group="Phase Gate Review" />
+        <Field ID="{0D6156A5-35FC-4B90-AF9B-3A856A6C9CBE}" Type="URL" Name="AIReportLink" StaticName="AIReportLink" DisplayName="AI Report Link" Group="Phase Gate Review" />
+        <Field ID="{1BAE2979-B9D4-46BE-80A8-E8A710AA0A45}" Type="DateTime" Name="DecisionDate" StaticName="DecisionDate" DisplayName="Decision Date" Group="Phase Gate Review" />
+        <Field ID="{E639E9CD-E4D8-4671-A443-36B7D5EAB39E}" Type="Note" Name="DecisionComment" StaticName="DecisionComment" DisplayName="Decision Comment" Group="Phase Gate Review" RichText="FALSE" NumLines="6" />
+        <Field ID="{F66B4369-9B27-4F63-A218-16F3AB7D0D0A}" Type="Choice" Name="ChecklistPhase" StaticName="ChecklistPhase" DisplayName="Checklist Phase" Group="Phase Gate Review">
+          <CHOICES>
+            <CHOICE>P0</CHOICE>
+            <CHOICE>P1</CHOICE>
+            <CHOICE>P2</CHOICE>
+            <CHOICE>P3</CHOICE>
+            <CHOICE>P4</CHOICE>
+            <CHOICE>P5</CHOICE>
+          </CHOICES>
+        </Field>
+        <Field ID="{309E38E8-E53D-429A-83A6-F52DB7DF9CC4}" Type="Text" Name="TemplateReference" StaticName="TemplateReference" DisplayName="Template Reference" Group="Phase Gate Review" />
+        <Field ID="{0BB4BDE2-3FA6-4740-A75C-B908BC85E95D}" Type="Choice" Name="Responsible" StaticName="Responsible" DisplayName="Responsible" Group="Phase Gate Review">
+          <CHOICES>
+            <CHOICE>KAM</CHOICE>
+            <CHOICE>Lead Engineer</CHOICE>
+            <CHOICE>Project Manager</CHOICE>
+            <CHOICE>Finance</CHOICE>
+            <CHOICE>Legal</CHOICE>
+          </CHOICES>
+        </Field>
+        <Field ID="{9F4A2FAD-507E-4239-880E-10F75788A6C6}" Type="Boolean" Name="IsMandatory" StaticName="IsMandatory" DisplayName="Is Mandatory" Group="Phase Gate Review" />
+        <Field ID="{12B6516B-DC5D-4E77-A542-D9407073A637}" Type="Text" Name="FilenamePattern" StaticName="FilenamePattern" DisplayName="Filename Pattern" Group="Phase Gate Review" />
+        <Field ID="{7EBE4C9A-B0C1-4D4B-B227-9A442B5DE3C3}" Type="Note" Name="CompletenessCriteria" StaticName="CompletenessCriteria" DisplayName="Completeness Criteria" Group="Phase Gate Review" RichText="FALSE" NumLines="6" />
+      </pnp:SiteFields>
+      <pnp:Lists>
+        <pnp:ListInstance Title="Project Documents" TemplateType="101" Url="Project Documents" OnQuickLaunch="true" EnableVersioning="true">
+          <pnp:Folders>
+            <pnp:Folder Name="AI_Reports" />
+            <pnp:Folder Name="01_P0_Initiation" />
+            <pnp:Folder Name="02_P1_Offers" />
+            <pnp:Folder Name="03_P2_Planning" />
+            <pnp:Folder Name="04_P3_Execution" />
+            <pnp:Folder Name="05_P4_Monitoring" />
+            <pnp:Folder Name="06_P5_Closure" />
+          </pnp:Folders>
+        </pnp:ListInstance>
+        <pnp:ListInstance Title="Phase Gate Submissions" TemplateType="100" Url="Lists/PhaseGateSubmissions" OnQuickLaunch="true">
+          <pnp:FieldRefs>
+            <pnp:FieldRef ID="{4D53A606-4D67-4B3C-A560-80A21E1932C1}" Name="Phase" />
+            <pnp:FieldRef ID="{7A2F93F4-6695-4633-93F3-97B4743DF34E}" Name="SubmittedBy" />
+            <pnp:FieldRef ID="{D676E603-1DF2-4C50-B58B-7FD2F5EF969E}" Name="SubmittedDate" />
+            <pnp:FieldRef ID="{91F8DE80-0D32-45E0-BD58-95E4C4D79E51}" Name="ReviewStatus" />
+            <pnp:FieldRef ID="{D0C8CB95-9F8E-47BF-B2C5-311841534599}" Name="AIScore" />
+            <pnp:FieldRef ID="{55538A46-7C80-4FB1-BD1A-83C4D4C2610D}" Name="AIRecommendation" />
+            <pnp:FieldRef ID="{0D6156A5-35FC-4B90-AF9B-3A856A6C9CBE}" Name="AIReportLink" />
+            <pnp:FieldRef ID="{1BAE2979-B9D4-46BE-80A8-E8A710AA0A45}" Name="DecisionDate" />
+            <pnp:FieldRef ID="{E639E9CD-E4D8-4671-A443-36B7D5EAB39E}" Name="DecisionComment" />
+          </pnp:FieldRefs>
+        </pnp:ListInstance>
+        <pnp:ListInstance Title="Document Checklist" TemplateType="100" Url="Lists/DocumentChecklist" OnQuickLaunch="true">
+          <pnp:FieldRefs>
+            <pnp:FieldRef ID="{F66B4369-9B27-4F63-A218-16F3AB7D0D0A}" Name="ChecklistPhase" />
+            <pnp:FieldRef ID="{309E38E8-E53D-429A-83A6-F52DB7DF9CC4}" Name="TemplateReference" />
+            <pnp:FieldRef ID="{0BB4BDE2-3FA6-4740-A75C-B908BC85E95D}" Name="Responsible" />
+            <pnp:FieldRef ID="{9F4A2FAD-507E-4239-880E-10F75788A6C6}" Name="IsMandatory" />
+            <pnp:FieldRef ID="{12B6516B-DC5D-4E77-A542-D9407073A637}" Name="FilenamePattern" />
+            <pnp:FieldRef ID="{7EBE4C9A-B0C1-4D4B-B227-9A442B5DE3C3}" Name="CompletenessCriteria" />
+          </pnp:FieldRefs>
+        </pnp:ListInstance>
+      </pnp:Lists>
+    </pnp:ProvisioningTemplate>
+  </pnp:Templates>
+</pnp:Provisioning>
